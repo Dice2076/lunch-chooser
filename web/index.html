@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>午餐投票</title>
+    <style>
+      body {
+        font-family: "Noto Sans TC", system-ui, sans-serif;
+        margin: 32px;
+        background: #f7f7f8;
+        color: #1f2933;
+      }
+      .card {
+        max-width: 760px;
+        margin: 0 auto;
+        background: #ffffff;
+        padding: 24px;
+        border-radius: 16px;
+        box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+      }
+      h1 {
+        margin-top: 0;
+      }
+      label {
+        display: block;
+        margin-top: 16px;
+        font-weight: 600;
+      }
+      input {
+        width: 100%;
+        padding: 12px 14px;
+        margin-top: 8px;
+        border-radius: 10px;
+        border: 1px solid #d0d5dd;
+        font-size: 16px;
+      }
+      button {
+        margin-top: 16px;
+        padding: 12px 20px;
+        border-radius: 12px;
+        border: none;
+        background: #2563eb;
+        color: #fff;
+        font-size: 16px;
+        cursor: pointer;
+      }
+      button:disabled {
+        background: #9ca3af;
+        cursor: not-allowed;
+      }
+      .results {
+        margin-top: 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 12px;
+        max-height: 220px;
+        overflow-y: auto;
+      }
+      .result-item {
+        padding: 8px 10px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .result-item:hover {
+        background: #eff6ff;
+      }
+      .hint {
+        margin-top: 6px;
+        color: #64748b;
+        font-size: 14px;
+      }
+      .status {
+        margin-top: 12px;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>午餐投票</h1>
+      <p>輸入你的名字並搜尋想吃的店家，系統會記錄你的選擇。</p>
+
+      <label for="name">你的名字</label>
+      <input id="name" placeholder="例如：小美" />
+
+      <label for="search">店家搜尋（Google Map）</label>
+      <input id="search" placeholder="搜尋餐廳或店名" />
+      <div class="hint">需要有效的 Google Maps API Key 才能搜尋。</div>
+      <div id="results" class="results"></div>
+
+      <button id="submit" disabled>送出投票</button>
+      <div id="status" class="status"></div>
+    </div>
+
+    <script>
+      const resultsEl = document.getElementById("results");
+      const nameInput = document.getElementById("name");
+      const searchInput = document.getElementById("search");
+      const submitButton = document.getElementById("submit");
+      const statusEl = document.getElementById("status");
+      let selectedPlace = null;
+
+      async function loadConfig() {
+        const response = await fetch("/config");
+        return response.json();
+      }
+
+      function setStatus(message, isError = false) {
+        statusEl.textContent = message;
+        statusEl.style.color = isError ? "#dc2626" : "#16a34a";
+      }
+
+      function renderResults(results) {
+        resultsEl.innerHTML = "";
+        results.forEach((place) => {
+          const item = document.createElement("div");
+          item.className = "result-item";
+          item.textContent = `${place.name} (${place.formatted_address || "地址未提供"})`;
+          item.addEventListener("click", () => {
+            selectedPlace = place;
+            submitButton.disabled = false;
+            setStatus(`已選擇：${place.name}`);
+          });
+          resultsEl.appendChild(item);
+        });
+      }
+
+      async function submitVote() {
+        const name = nameInput.value.trim();
+        if (!name || !selectedPlace) {
+          setStatus("請填寫名字並選擇店家", true);
+          return;
+        }
+        const response = await fetch("/vote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            place_id: selectedPlace.place_id,
+            place_name: selectedPlace.name,
+          }),
+        });
+        const payload = await response.json();
+        if (response.ok) {
+          setStatus("已送出投票，謝謝！");
+        } else {
+          setStatus(payload.error || "送出失敗", true);
+        }
+      }
+
+      async function init() {
+        const config = await loadConfig();
+        submitButton.addEventListener("click", submitVote);
+
+        const service = new google.maps.places.AutocompleteService();
+        searchInput.addEventListener("input", () => {
+          const query = searchInput.value.trim();
+          if (!query) {
+            resultsEl.innerHTML = "";
+            return;
+          }
+          service.getPlacePredictions(
+            {
+              input: query,
+              radius: Number(config.search_radius_meters),
+            },
+            (predictions, status) => {
+              if (status !== google.maps.places.PlacesServiceStatus.OK || !predictions) {
+                renderResults([]);
+                return;
+              }
+              const places = predictions.map((item) => ({
+                place_id: item.place_id,
+                name: item.description,
+              }));
+              renderResults(places);
+            }
+          );
+        });
+      }
+
+      window.initLunch = init;
+    </script>
+    <script
+      src="https://maps.googleapis.com/maps/api/js?key=__GOOGLE_MAPS_API_KEY__&libraries=places&callback=initLunch"
+      async
+      defer
+    ></script>
+  </body>
+</html>
